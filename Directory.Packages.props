@@ -13,6 +13,8 @@
     <!-- Webcam capture (native OpenCV runtime for Windows) -->
     <PackageVersion Include="OpenCvSharp4" Version="4.13.0.20261107" />
     <PackageVersion Include="OpenCvSharp4.runtime.win" Version="4.13.0.20261107" />
+    <!-- Image compositing -->
+    <PackageVersion Include="SkiaSharp" Version="4.157.0" />
     <!-- Tests -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.11.1" />
     <PackageVersion Include="xunit" Version="2.9.3" />
