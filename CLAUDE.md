@@ -22,8 +22,8 @@ dotnet run --project src/PhotoBooth.App -- --fake                # no hardware: 
   `dotnet new` templates only offer net10.0, so csproj files are written by hand.
 - Logs: `%LocalAppData%\PhotoBooth\logs\photobooth-<date>.log` (Serilog, rolling daily, 14 files).
 - Cameras: OpenCV indices are not named. On the dev machine indices 0 and 1 opened but returned near-black
-  frames and index 2 returned a normal image, so use `--camera-index 2` there. Printer, payment and strip
-  renderer are still fakes (M3/M4).
+  frames and index 2 returned a normal image, so use `--camera-index 2` there. Printer and payment are still
+  fakes (M4). The strip renderer and the template repository are real (M3).
 - Print testing without a printer: use the "Microsoft Print to PDF" printer (M4).
 - UI can be driven headlessly with UI Automation (PowerShell `System.Windows.Automation`, `InvokePattern` on
   buttons by name) — used to verify M2 flows without screenshots. Do not screenshot the webcam preview.
@@ -37,6 +37,14 @@ src/PhotoBooth.Core            net8.0           domain, interfaces, state machin
 src/PhotoBooth.Infrastructure  net8.0-windows   fakes now; webcam, printing, Skia, SQLite later
 src/PhotoBooth.App             net8.0-windows   WPF, view models, DI composition root
 tests/PhotoBooth.Tests         net8.0-windows   xUnit
+templates/<id>/                template.json + overlay.png/logo.png (copied next to the App exe)
+tools/TemplateAssetGenerator   not in the sln; redraws the placeholder PNGs in templates/
+tools/SampleStripRenderer      not in the sln; renders docs/samples/*.png from drawn stand-in photos
+docs/samples/                  templates.png, filters.png (no real people, no third-party images)
+```
+```powershell
+dotnet run --project tools/TemplateAssetGenerator -- templates
+dotnet run --project tools/SampleStripRenderer -- templates docs/samples
 ```
 
 ## Architecture decisions
@@ -73,8 +81,29 @@ tests/PhotoBooth.Tests         net8.0-windows   xUnit
 14. **Fakes live in Infrastructure/Fakes** (`FakeCameraProvider`, `FakePrinterService`, `MockPaymentProvider`,
     `FakeStripRenderer`) and are used by both tests and the app's "no hardware" mode.
 
+15. **Layout engine and filters are pure Core code.** `LayoutEngine.Compute(template, shotCount, now)` turns a
+    template into slot rectangles, logo and resolved text; `PixelFilters.Apply` works on BGRA bytes;
+    `CoverCrop` picks the centred crop. Skia only draws what Core computed (`SkiaStripRenderer` in Infrastructure).
+16. **Template format**: `templates/<id>/template.json`, folder name must equal `id` (`^[a-z0-9][a-z0-9-]{0,39}$`).
+    Slots are either explicit (`slots`) or generated (`layout`: count, margin, gap, topReserve, bottomReserve,
+    cornerRadius); exactly one of the two. 3 or 4 slots, inside the 600x1800 canvas, no overlap. Auto layout hands
+    leftover pixels one each to the first slots. Colours are `#RGB`, `#RRGGBB` or `#AARRGGBB`; text supports
+    `{date}` and `{time}`. JSON allows comments and trailing commas, rejects unknown properties (a typo is an
+    error, not silently ignored) and uses string enums. Asset paths must stay inside the template folder.
+17. **One bad template never hides the others**: `JsonTemplateRepository` skips it and lists the reason in
+    `LoadErrors`. The choose screen only lists templates whose slot count equals `BoothSettings.ShotCount`.
+18. **Filters run on the slot-sized tile**, after the crop is scaled, so they act on the printed pixels; frame,
+    logo and text are never filtered. B&W = Rec.601 luma; sepia = the standard matrix; vintage = 45% original +
+    55% sepia, faded blacks, vignette.
+19. **Output is a PNG with a pHYs chunk (300 DPI)**, written by `PngMetadata` (own CRC32, covered by tests that
+    compare against a bit-by-bit reference). A PNG without IEND is rejected as truncated.
+20. **Placeholder art is drawn in code** (`tools/TemplateAssetGenerator`), so it is original. A test fails if
+    `templates/` contains any file other than `template.json`, `overlay.png` and `logo.png`.
+21. **Choosing counts as activity**: picking a template or filter calls `SessionController.NotifyActivity()`, so a
+    guest who is still deciding is not timed out.
+
 ## Key interfaces (Core)
-`ICameraProvider`, `IPrinterService`, `IPaymentProvider`, `IStripRenderer`; `ITemplateRepository` arrives in M3.
+`ICameraProvider`, `IPrinterService`, `IPaymentProvider`, `IStripRenderer`, `ITemplateRepository`.
 A DSLR camera provider must be addable without changing Core.
 
 ## Session flow
@@ -87,14 +116,15 @@ CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection, Microsoft.Exten
 Serilog, Serilog.Sinks.File, Serilog.Extensions.Logging, Microsoft.NET.Test.Sdk, xunit,
 xunit.runner.visualstudio.
 Added in M2: OpenCvSharp4 + OpenCvSharp4.runtime.win (4.13.0.20261107, Infrastructure only).
-Approved for later milestones (not added yet): SkiaSharp,
+Added in M3: SkiaSharp 4.157.0 (Infrastructure only, plus the two tools).
+Approved for later milestones (not added yet):
 Microsoft.EntityFrameworkCore.Sqlite (8.x), Microsoft.EntityFrameworkCore.Design (8.x, dev-only).
 Deliberately not used: Moq, FluentAssertions, Generic Host, OpenCvSharp WPF extensions.
 
 ## Milestones
 - [x] **M1** Solution skeleton, DI, CLAUDE.md, state machine + controller + tests with fake devices, minimal WPF harness
 - [x] **M2** Webcam preview + capture in WPF, countdown overlay, retake (single shot or all)
-- [ ] **M3** Layout engine, JSON templates (3 samples), filters, render 600x1800 PNG, tests
+- [x] **M3** Layout engine, JSON templates (4 samples), filters, render 600x1800 PNG, choose + preview screens, tests
 - [ ] **M4** Printing service (2x6 in) + print-to-PDF verification, manual PIN payment flow
 - [ ] **M5** SQLite storage + admin dashboard (PIN-protected), settings
 - [ ] **M6** Kiosk polish (fullscreen, touch, inactivity), error handling, README, demo GIF instructions
@@ -102,6 +132,11 @@ Deliberately not used: Moq, FluentAssertions, Generic Host, OpenCvSharp WPF exte
 ## Test status
 M1: 96 tests (state machine transitions + failure paths, controller flows against fakes, Core purity guard).
 M2: 124 tests (+ webcam provider with a scripted device, frame scaler, provider + controller together).
+M3: 302 tests (+ layout engine, template validator, cover crop, colours, pixel filters, JSON repository, PNG
+metadata, Skia renderer pixel checks, every shipped template x every filter).
 Not covered by unit tests: `OpenCvVideoSource` itself and the WPF view (checked by hand / UI Automation).
+M3 screens were driven with UI Automation in `--fake` mode: pay, 4 shots, choose Sunset + Sepia, preview
+(strip shown at 1:3), Change keeps the choice, Film Night + Vintage, Print, Thank you, back to Idle. A 4-shot booth
+lists 3 templates (the 3-slot "Mint Trio" is hidden). A render takes about 200 ms.
 Real-webcam check done on the dev machine: 4 stills at 1280x720 through the full UI flow. Physically unplugging
 the camera mid-session has NOT been tried on real hardware (only simulated).
