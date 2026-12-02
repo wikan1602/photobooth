@@ -6,6 +6,7 @@ using PhotoBooth.App.ViewModels;
 using PhotoBooth.Core.Abstractions;
 using PhotoBooth.Core.Models;
 using PhotoBooth.Core.Session;
+using PhotoBooth.Infrastructure.Camera;
 using PhotoBooth.Infrastructure.Fakes;
 using Serilog;
 
@@ -21,7 +22,15 @@ public partial class App : Application
         base.OnStartup(e);
 
         ConfigureLogging();
-        _services = BuildServices();
+        var startup = StartupOptions.Parse(e.Args);
+        foreach (var warning in startup.Warnings)
+        {
+            Log.Warning("Startup: {Warning}", warning);
+        }
+
+        Log.Information(
+            "Starting PhotoBooth (fake devices: {Fake}, camera index: {Index})", startup.FakeDevices, startup.CameraIndex);
+        _services = BuildServices(startup);
 
         // Last line of defence: log, abandon the session, and keep the kiosk alive.
         DispatcherUnhandledException += (_, args) =>
@@ -87,18 +96,30 @@ public partial class App : Application
             .CreateLogger();
     }
 
-    private static ServiceProvider BuildServices()
+    private static ServiceProvider BuildServices(StartupOptions startup)
     {
         var services = new ServiceCollection();
 
         services.AddLogging(builder => builder.ClearProviders().AddSerilog(Log.Logger, dispose: false));
 
+        services.AddSingleton(startup);
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(new BoothSettings());
 
-        // M1 runs on fake devices only. Real implementations are selected here in later milestones.
-        services.AddSingleton<FakeCameraProvider>();
-        services.AddSingleton<ICameraProvider>(sp => sp.GetRequiredService<FakeCameraProvider>());
+        // Camera: real webcam by default, test-pattern camera with --fake. Printer, payment and renderer are
+        // still fakes; real ones are selected here in M3/M4.
+        if (startup.FakeDevices)
+        {
+            services.AddSingleton(new FakeCameraProvider { EmitPreviewFrames = true, Width = 640, Height = 480 });
+            services.AddSingleton<ICameraProvider>(sp => sp.GetRequiredService<FakeCameraProvider>());
+        }
+        else
+        {
+            services.AddSingleton(new WebcamOptions { DeviceIndex = startup.CameraIndex });
+            services.AddSingleton<IVideoSourceFactory, OpenCvVideoSourceFactory>();
+            services.AddSingleton<ICameraProvider, WebcamCameraProvider>();
+        }
+
         services.AddSingleton<FakePrinterService>();
         services.AddSingleton<IPrinterService>(sp => sp.GetRequiredService<FakePrinterService>());
         services.AddSingleton<MockPaymentProvider>();
