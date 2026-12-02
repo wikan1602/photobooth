@@ -1,0 +1,18 @@
+{
+  // Warm gradient with rounded photo corners.
+  "id": "sunset",
+  "name": "Sunset",
+  "background": { "color": "#FF9966", "gradientTo": "#FF5E62" },
+  "slots": [
+    { "x": 40, "y": 40, "width": 520, "height": 340, "cornerRadius": 36 },
+    { "x": 40, "y": 408, "width": 520, "height": 340, "cornerRadius": 36 },
+    { "x": 40, "y": 776, "width": 520, "height": 340, "cornerRadius": 36 },
+    { "x": 40, "y": 1144, "width": 520, "height": 340, "cornerRadius": 36 }
+  ],
+  "overlay": "overlay.png",
+  "logo": { "image": "logo.png", "x": 245, "y": 1500, "width": 110, "height": 110 },
+  "textLines": [
+    { "text": "SUMMER VIBES", "y": 1632, "fontSize": 56, "bold": true, "color": "#FFFFFF" },
+    { "text": "{date}", "y": 1712, "fontSize": 30, "color": "#FFF1E6" }
+  ]
+}

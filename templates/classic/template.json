@@ -1,0 +1,13 @@
+{
+  // Four equal slots stacked by the layout engine; a camera logo and two lines of text underneath.
+  "id": "classic",
+  "name": "Classic",
+  "background": { "color": "#FFFFFF", "gradientTo": "#F3E9DC" },
+  "layout": { "count": 4, "margin": 30, "gap": 20, "bottomReserve": 300 },
+  "overlay": "overlay.png",
+  "logo": { "image": "logo.png", "x": 240, "y": 1518, "width": 120, "height": 90 },
+  "textLines": [
+    { "text": "PHOTO BOOTH", "y": 1622, "fontSize": 54, "bold": true, "color": "#2B2B2B" },
+    { "text": "{date}", "y": 1704, "fontSize": 30, "color": "#7A6A58" }
+  ]
+}

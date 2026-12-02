@@ -1,0 +1,18 @@
+{
+  // Dark film-strip look. Slots are written out by hand instead of using the auto layout.
+  "id": "film",
+  "name": "Film Night",
+  "background": { "color": "#141414" },
+  "slots": [
+    { "x": 70, "y": 50, "width": 460, "height": 330 },
+    { "x": 70, "y": 404, "width": 460, "height": 330 },
+    { "x": 70, "y": 758, "width": 460, "height": 330 },
+    { "x": 70, "y": 1112, "width": 460, "height": 330 }
+  ],
+  "overlay": "overlay.png",
+  "logo": { "image": "logo.png", "x": 250, "y": 1472, "width": 100, "height": 100 },
+  "textLines": [
+    { "text": "FILM NIGHT", "y": 1592, "fontSize": 56, "bold": true, "color": "#F2A93B" },
+    { "text": "{date}", "y": 1676, "fontSize": 30, "color": "#B8B8B8" }
+  ]
+}

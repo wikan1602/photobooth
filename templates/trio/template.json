@@ -1,0 +1,13 @@
+{
+  // The only 3-photo template: shown when the booth is set to take 3 shots.
+  "id": "trio",
+  "name": "Mint Trio",
+  "background": { "color": "#E6F4EF", "gradientTo": "#CDEBE0" },
+  "layout": { "count": 3, "margin": 36, "gap": 28, "bottomReserve": 340, "cornerRadius": 18 },
+  "overlay": "overlay.png",
+  "logo": { "image": "logo.png", "x": 250, "y": 1478, "width": 100, "height": 90 },
+  "textLines": [
+    { "text": "Best Day Ever", "y": 1590, "fontSize": 52, "bold": true, "color": "#2F6F5B" },
+    { "text": "{date}", "y": 1672, "fontSize": 28, "color": "#5FA08A" }
+  ]
+}
