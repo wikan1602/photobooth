@@ -14,6 +14,11 @@
     <PackageReference Include="Serilog.Extensions.Logging" />
   </ItemGroup>
 
+  <!-- The sample templates (JSON + original placeholder art) ship next to the executable. -->
+  <ItemGroup>
+    <Content Include="..\..\templates\**\*.*" Link="templates\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\PhotoBooth.Core\PhotoBooth.Core.csproj" />
     <ProjectReference Include="..\PhotoBooth.Infrastructure\PhotoBooth.Infrastructure.csproj" />

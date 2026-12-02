@@ -8,6 +8,8 @@ using PhotoBooth.Core.Models;
 using PhotoBooth.Core.Session;
 using PhotoBooth.Infrastructure.Camera;
 using PhotoBooth.Infrastructure.Fakes;
+using PhotoBooth.Infrastructure.Rendering;
+using PhotoBooth.Infrastructure.Templates;
 using Serilog;
 
 namespace PhotoBooth.App;
@@ -106,8 +108,8 @@ public partial class App : Application
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(new BoothSettings());
 
-        // Camera: real webcam by default, test-pattern camera with --fake. Printer, payment and renderer are
-        // still fakes; real ones are selected here in M3/M4.
+        // Camera: real webcam by default, test-pattern camera with --fake. Printer and payment are still
+        // fakes; the real ones are selected here in M4.
         if (startup.FakeDevices)
         {
             services.AddSingleton(new FakeCameraProvider { EmitPreviewFrames = true, Width = 640, Height = 480 });
@@ -124,8 +126,12 @@ public partial class App : Application
         services.AddSingleton<IPrinterService>(sp => sp.GetRequiredService<FakePrinterService>());
         services.AddSingleton<MockPaymentProvider>();
         services.AddSingleton<IPaymentProvider>(sp => sp.GetRequiredService<MockPaymentProvider>());
-        services.AddSingleton<FakeStripRenderer>();
-        services.AddSingleton<IStripRenderer>(sp => sp.GetRequiredService<FakeStripRenderer>());
+
+        // Templates are JSON files next to the executable; the strip is drawn with SkiaSharp.
+        services.AddSingleton(sp => new JsonTemplateRepository(
+            Path.Combine(AppContext.BaseDirectory, "templates"), sp.GetRequiredService<ILogger<JsonTemplateRepository>>()));
+        services.AddSingleton<ITemplateRepository>(sp => sp.GetRequiredService<JsonTemplateRepository>());
+        services.AddSingleton<IStripRenderer, SkiaStripRenderer>();
 
         services.AddSingleton<SessionController>();
         services.AddSingleton<MainViewModel>();

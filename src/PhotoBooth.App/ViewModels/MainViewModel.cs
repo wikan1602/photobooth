@@ -12,13 +12,14 @@ using PhotoBooth.Infrastructure.Fakes;
 namespace PhotoBooth.App.ViewModels;
 
 /// <summary>
-/// Booth screen for M2 (preview, countdown, review/retake) plus the M1 developer tools for driving the
-/// later states and simulating failures. Replaced by the real kiosk screens in M3-M6.
+/// Booth screen: preview, countdown, review/retake (M2), template + filter choice and strip preview (M3),
+/// plus developer tools for simulating failures. Printing and payment screens follow in M4; kiosk polish in M6.
 /// </summary>
 public sealed partial class MainViewModel : ObservableObject
 {
     private readonly SessionController _controller;
     private readonly ICameraProvider _camera;
+    private readonly ITemplateRepository _templates;
     private readonly FakeCameraProvider? _fakeCamera;
     private readonly FakePrinterService _printer;
     private readonly MockPaymentProvider _payment;
@@ -27,7 +28,7 @@ public sealed partial class MainViewModel : ObservableObject
     private int _previewPending;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsIdle), nameof(IsAwaitingPayment), nameof(IsCapturing), nameof(IsReview), nameof(IsLaterStage), nameof(ShowStageMessage), nameof(ShowCancel), nameof(StatusText), nameof(StageMessage))]
+    [NotifyPropertyChangedFor(nameof(IsIdle), nameof(IsAwaitingPayment), nameof(IsCapturing), nameof(IsReview), nameof(IsChoosing), nameof(IsPreview), nameof(ShowShotRow), nameof(ShowStageMessage), nameof(ShowCancel), nameof(StatusText), nameof(StageMessage))]
     private SessionState _state = SessionState.Idle;
 
     [ObservableProperty]
@@ -53,11 +54,30 @@ public sealed partial class MainViewModel : ObservableObject
     private bool _declinePayment;
 
     [ObservableProperty]
-    private FilterType _selectedFilter = FilterType.None;
+    [NotifyCanExecuteChangedFor(nameof(SelectCommand))]
+    private TemplateOption? _selectedTemplate;
+
+    [ObservableProperty]
+    private FilterOption _selectedFilterOption = FilterOption.All[0];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNoTemplates))]
+    private string _noTemplatesMessage = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SelectCommand))]
+    private bool _isRendering;
+
+    [ObservableProperty]
+    private BitmapSource? _stripImage;
+
+    [ObservableProperty]
+    private string _selectionSummary = string.Empty;
 
     public MainViewModel(
         SessionController controller,
         ICameraProvider camera,
+        ITemplateRepository templates,
         FakePrinterService printer,
         MockPaymentProvider payment,
         BoothSettings settings,
@@ -66,6 +86,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _controller = controller;
         _camera = camera;
+        _templates = templates;
         _fakeCamera = fakeCamera;
         _printer = printer;
         _payment = payment;
@@ -95,7 +116,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ObservableCollection<ShotSlotViewModel> Slots { get; } = [];
 
-    public IReadOnlyList<FilterType> Filters { get; } = Enum.GetValues<FilterType>();
+    public ObservableCollection<TemplateOption> Templates { get; } = [];
+
+    public IReadOnlyList<FilterOption> FilterOptions => FilterOption.All;
+
+    public bool HasNoTemplates => !string.IsNullOrEmpty(NoTemplatesMessage);
 
     public bool IsIdle => State == SessionState.Idle;
 
@@ -105,15 +130,20 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool IsReview => State == SessionState.Review;
 
-    public bool IsLaterStage => State is SessionState.ChooseTemplateAndFilter or SessionState.Preview
-        or SessionState.Printing or SessionState.ThankYou;
+    public bool IsChoosing => State == SessionState.ChooseTemplateAndFilter;
+
+    public bool IsPreview => State == SessionState.Preview;
+
+    /// <summary>The row of small shots only matters while capturing and reviewing; later screens need the room.</summary>
+    public bool ShowShotRow => State is SessionState.Capturing or SessionState.Review;
 
     /// <summary>Guests may cancel on any screen except while printing or on the thank-you screen.</summary>
     public bool ShowCancel => State is not (SessionState.Idle or SessionState.Printing or SessionState.ThankYou);
 
     public bool HasCountdown => !string.IsNullOrEmpty(CountdownText);
 
-    public bool ShowStageMessage => !IsCapturing;
+    /// <summary>The plain text panel is used by every screen that has no dedicated layout.</summary>
+    public bool ShowStageMessage => !(IsCapturing || IsChoosing || IsPreview);
 
     public string PriceText => $"{_settings.PriceMinor.ToString("N0", CultureInfo.InvariantCulture)} {_settings.CurrencyCode}";
 
@@ -135,14 +165,17 @@ public sealed partial class MainViewModel : ObservableObject
         SessionState.Idle => string.IsNullOrEmpty(LastNotice) ? "Touch Start to take your photos" : LastNotice,
         SessionState.AwaitingPayment => $"Waiting for payment confirmation ({PriceText})",
         SessionState.Review => "Retake any photo, or continue.",
-        SessionState.ChooseTemplateAndFilter => "Templates and filters arrive in M3. Use Developer tools to continue.",
-        SessionState.Preview => "Strip preview arrives in M3. Use Developer tools to continue.",
-        SessionState.Printing => "Printing arrives in M4.",
+        SessionState.Printing => "Sending your strip to the printer (simulated until M4).",
         SessionState.ThankYou => "Thank you!",
         _ => string.Empty,
     };
 
     partial void OnLastNoticeChanged(string value) => OnPropertyChanged(nameof(StageMessage));
+
+    // Choosing something counts as a guest touch, so a guest who is still deciding is not timed out.
+    partial void OnSelectedTemplateChanged(TemplateOption? value) => _controller.NotifyActivity();
+
+    partial void OnSelectedFilterOptionChanged(FilterOption value) => _controller.NotifyActivity();
 
     partial void OnPrinterFailsChanged(bool value) => _printer.FailAlways = value;
 
@@ -202,16 +235,32 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    // ------------------------------------------------------------------ developer tools
-
-    [RelayCommand]
+    /// <summary>Renders the strip with the chosen template and filter; the controller then moves to Preview.</summary>
+    [RelayCommand(CanExecute = nameof(CanSelect))]
     private async Task SelectAsync()
     {
-        if (!await _controller.SelectAsync(new StripSelection("classic", SelectedFilter)))
+        if (SelectedTemplate is not { } template)
         {
-            Append("Select rejected in this state");
+            return;
+        }
+
+        var filter = SelectedFilterOption;
+        SelectionSummary = $"{template.Name} - {filter.Name}";
+        IsRendering = true;
+        try
+        {
+            if (!await _controller.SelectAsync(new StripSelection(template.Id, filter.Value)))
+            {
+                Append("The preview was not created (see outcome)");
+            }
+        }
+        finally
+        {
+            IsRendering = false;
         }
     }
+
+    private bool CanSelect() => SelectedTemplate is not null && !IsRendering;
 
     [RelayCommand]
     private void BackToSelection()
@@ -230,6 +279,8 @@ public sealed partial class MainViewModel : ObservableObject
             Append("Print did not complete (see outcome)");
         }
     }
+
+    // ------------------------------------------------------------------ developer tools
 
     [RelayCommand(CanExecute = nameof(HasFakeCamera))]
     private void SimulateCameraDisconnect() => _fakeCamera?.SimulateDisconnect();
@@ -265,6 +316,50 @@ public sealed partial class MainViewModel : ObservableObject
         if (e.To != SessionState.Capturing)
         {
             PreviewImage = null;
+        }
+
+        if (e.To == SessionState.ChooseTemplateAndFilter)
+        {
+            _ = LoadTemplatesAsync();
+        }
+
+        if (e.To == SessionState.Preview && _controller.PreviewStrip is { } strip)
+        {
+            StripImage = ImageConversion.ToBitmapSource(strip);
+        }
+        else if (e.To != SessionState.Preview)
+        {
+            StripImage = null;
+        }
+    }
+
+    /// <summary>Lists the templates that fit this booth's number of shots, keeping the guest's earlier pick if any.</summary>
+    private async Task LoadTemplatesAsync()
+    {
+        try
+        {
+            var previousId = SelectedTemplate?.Id;
+            var all = await _templates.GetAllAsync();
+            var fitting = all
+                .Where(t => t.SlotCount == _settings.ShotCount)
+                .Select(t => new TemplateOption(t.Id, t.Name, t.SlotCount))
+                .ToList();
+
+            Templates.Clear();
+            foreach (var option in fitting)
+            {
+                Templates.Add(option);
+            }
+
+            SelectedTemplate = fitting.FirstOrDefault(t => t.Id == previousId) ?? fitting.FirstOrDefault();
+            NoTemplatesMessage = fitting.Count == 0
+                ? $"No template is available for {_settings.ShotCount} photos. Please ask the operator."
+                : string.Empty;
+        }
+        catch (Exception ex)
+        {
+            Append($"Could not load the templates: {ex.Message}");
+            NoTemplatesMessage = "The templates could not be loaded. Please ask the operator.";
         }
     }
 
