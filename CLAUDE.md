@@ -14,13 +14,19 @@ It is **not** a client project and is **not** production-tested. Never claim rea
 ```powershell
 dotnet build PhotoBooth.sln
 dotnet test PhotoBooth.sln
-dotnet run --project src/PhotoBooth.App
+dotnet run --project src/PhotoBooth.App                          # real webcam, index 0
+dotnet run --project src/PhotoBooth.App -- --camera-index 2      # pick another camera
+dotnet run --project src/PhotoBooth.App -- --fake                # no hardware: moving test pattern
 ```
 - Environment: only .NET SDK 10 is installed, projects target `net8.0` (runtimes 8.0.x are installed).
   `dotnet new` templates only offer net10.0, so csproj files are written by hand.
 - Logs: `%LocalAppData%\PhotoBooth\logs\photobooth-<date>.log` (Serilog, rolling daily, 14 files).
-- Run with fake devices: current default (M1). The device switch (webcam vs fake) is added in M2.
+- Cameras: OpenCV indices are not named. On the dev machine indices 0 and 1 opened but returned near-black
+  frames and index 2 returned a normal image, so use `--camera-index 2` there. Printer, payment and strip
+  renderer are still fakes (M3/M4).
 - Print testing without a printer: use the "Microsoft Print to PDF" printer (M4).
+- UI can be driven headlessly with UI Automation (PowerShell `System.Windows.Automation`, `InvokePattern` on
+  buttons by name) — used to verify M2 flows without screenshots. Do not screenshot the webcam preview.
 
 ## Solution layout
 ```
@@ -55,7 +61,16 @@ tests/PhotoBooth.Tests         net8.0-windows   xUnit
    and `Paid = true` — shown in the admin view for manual handling.
 10. **Secrets**: admin PIN is stored as a salted PBKDF2 hash in a user-settings file under `%LocalAppData%`
     (set on first run). No default PIN in source.
-11. **Fakes live in Infrastructure/Fakes** (`FakeCameraProvider`, `FakePrinterService`, `MockPaymentProvider`,
+11. **Webcam = `WebcamCameraProvider` over an `IVideoSource` seam.** OpenCV (`OpenCvVideoSourceFactory`, DirectShow,
+    MJPG, 1280x720) sits behind `IVideoSource`/`IVideoSourceFactory`, so the threading, warm-up and disconnect
+    logic is unit-tested with a scripted source. While previewing, one read thread keeps the newest full-res
+    frame; preview frames are decimated to <=640 px and throttled to 20 fps; `CaptureStillAsync` returns the
+    first frame that arrives after the call (never a stale one). 10 warm-up frames are dropped after opening.
+    50 consecutive failed reads = `Faulted` (once), the device is released. Stopping the preview releases the
+    camera (light off), so a retake re-opens it (~1.5 s).
+12. **Preview is mirrored in the UI only** (`ScaleTransform`); stills are saved un-mirrored.
+13. **Preview frames never queue**: the view model drops a frame while the UI is still busy with the last one.
+14. **Fakes live in Infrastructure/Fakes** (`FakeCameraProvider`, `FakePrinterService`, `MockPaymentProvider`,
     `FakeStripRenderer`) and are used by both tests and the app's "no hardware" mode.
 
 ## Key interfaces (Core)
@@ -71,13 +86,14 @@ Exits to Idle: `Cancel`, `InactivityTimeout`, `CameraDisconnected` (Capturing), 
 CommunityToolkit.Mvvm, Microsoft.Extensions.DependencyInjection, Microsoft.Extensions.Logging.Abstractions,
 Serilog, Serilog.Sinks.File, Serilog.Extensions.Logging, Microsoft.NET.Test.Sdk, xunit,
 xunit.runner.visualstudio.
-Approved for later milestones (not added yet): SkiaSharp, OpenCvSharp4 + OpenCvSharp4.runtime.win,
+Added in M2: OpenCvSharp4 + OpenCvSharp4.runtime.win (4.13.0.20261107, Infrastructure only).
+Approved for later milestones (not added yet): SkiaSharp,
 Microsoft.EntityFrameworkCore.Sqlite (8.x), Microsoft.EntityFrameworkCore.Design (8.x, dev-only).
 Deliberately not used: Moq, FluentAssertions, Generic Host, OpenCvSharp WPF extensions.
 
 ## Milestones
 - [x] **M1** Solution skeleton, DI, CLAUDE.md, state machine + controller + tests with fake devices, minimal WPF harness
-- [ ] **M2** Webcam preview + capture in WPF, countdown overlay, retake
+- [x] **M2** Webcam preview + capture in WPF, countdown overlay, retake (single shot or all)
 - [ ] **M3** Layout engine, JSON templates (3 samples), filters, render 600x1800 PNG, tests
 - [ ] **M4** Printing service (2x6 in) + print-to-PDF verification, manual PIN payment flow
 - [ ] **M5** SQLite storage + admin dashboard (PIN-protected), settings
@@ -85,3 +101,7 @@ Deliberately not used: Moq, FluentAssertions, Generic Host, OpenCvSharp WPF exte
 
 ## Test status
 M1: 96 tests (state machine transitions + failure paths, controller flows against fakes, Core purity guard).
+M2: 124 tests (+ webcam provider with a scripted device, frame scaler, provider + controller together).
+Not covered by unit tests: `OpenCvVideoSource` itself and the WPF view (checked by hand / UI Automation).
+Real-webcam check done on the dev machine: 4 stills at 1280x720 through the full UI flow. Physically unplugging
+the camera mid-session has NOT been tried on real hardware (only simulated).
