@@ -5,10 +5,14 @@ using Microsoft.Extensions.Logging;
 using PhotoBooth.App.ViewModels;
 using PhotoBooth.Core.Abstractions;
 using PhotoBooth.Core.Models;
+using PhotoBooth.Core.Security;
 using PhotoBooth.Core.Session;
 using PhotoBooth.Infrastructure.Camera;
 using PhotoBooth.Infrastructure.Fakes;
+using PhotoBooth.Infrastructure.Payments;
+using PhotoBooth.Infrastructure.Printing;
 using PhotoBooth.Infrastructure.Rendering;
+using PhotoBooth.Infrastructure.Security;
 using PhotoBooth.Infrastructure.Templates;
 using Serilog;
 
@@ -31,7 +35,9 @@ public partial class App : Application
         }
 
         Log.Information(
-            "Starting PhotoBooth (fake devices: {Fake}, camera index: {Index})", startup.FakeDevices, startup.CameraIndex);
+            "Starting PhotoBooth (fake devices: {Fake}, camera index: {Index}, printer: {Printer}, data folder: {DataRoot})",
+            startup.FakeDevices, startup.CameraIndex,
+            startup.UsesFakePrinter ? "fake" : startup.EffectivePrinterName ?? "Windows default", startup.DataRoot);
         _services = BuildServices(startup);
 
         // Last line of defence: log, abandon the session, and keep the kiosk alive.
@@ -108,8 +114,7 @@ public partial class App : Application
         services.AddSingleton(TimeProvider.System);
         services.AddSingleton(new BoothSettings());
 
-        // Camera: real webcam by default, test-pattern camera with --fake. Printer and payment are still
-        // fakes; the real ones are selected here in M4.
+        // Camera: real webcam by default, test-pattern camera with --fake.
         if (startup.FakeDevices)
         {
             services.AddSingleton(new FakeCameraProvider { EmitPreviewFrames = true, Width = 640, Height = 480 });
@@ -122,10 +127,29 @@ public partial class App : Application
             services.AddSingleton<ICameraProvider, WebcamCameraProvider>();
         }
 
-        services.AddSingleton<FakePrinterService>();
-        services.AddSingleton<IPrinterService>(sp => sp.GetRequiredService<FakePrinterService>());
-        services.AddSingleton<MockPaymentProvider>();
-        services.AddSingleton<IPaymentProvider>(sp => sp.GetRequiredService<MockPaymentProvider>());
+        // Printer: the Windows printing system (GDI+) by default; a simulated one with --fake unless a printer
+        // or PDF folder was asked for explicitly.
+        if (startup.UsesFakePrinter)
+        {
+            services.AddSingleton<FakePrinterService>();
+            services.AddSingleton<IPrinterService>(sp => sp.GetRequiredService<FakePrinterService>());
+        }
+        else
+        {
+            services.AddSingleton(new PrinterOptions
+            {
+                PrinterName = startup.EffectivePrinterName,
+                OutputDirectory = startup.PdfDirectory ?? Path.Combine(startup.DataRoot, "prints"),
+            });
+            services.AddSingleton<IPrintBackend, GdiPrintBackend>();
+            services.AddSingleton<SystemPrinterService>();
+            services.AddSingleton<IPrinterService>(sp => sp.GetRequiredService<SystemPrinterService>());
+        }
+
+        // Payment: the attendant takes the cash and confirms with the operator PIN (no gateway in this project).
+        services.AddSingleton<IPinStore>(new FilePinStore(Path.Combine(startup.DataRoot, "operator-pin.json")));
+        services.AddSingleton<OperatorPinService>();
+        services.AddSingleton<IPaymentProvider, ManualPinPaymentProvider>();
 
         // Templates are JSON files next to the executable; the strip is drawn with SkiaSharp.
         services.AddSingleton(sp => new JsonTemplateRepository(

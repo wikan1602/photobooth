@@ -6,30 +6,53 @@ using CommunityToolkit.Mvvm.Input;
 using PhotoBooth.App.Imaging;
 using PhotoBooth.Core.Abstractions;
 using PhotoBooth.Core.Models;
+using PhotoBooth.Core.Security;
 using PhotoBooth.Core.Session;
 using PhotoBooth.Infrastructure.Fakes;
+using PhotoBooth.Infrastructure.Printing;
 
 namespace PhotoBooth.App.ViewModels;
 
+/// <summary>Where the one-time operator PIN setup stands. Guests can only start a session once it is <see cref="Done"/>.</summary>
+public enum PinSetupPhase
+{
+    Checking,
+    Choose,
+    Confirm,
+    Done,
+    Failed,
+}
+
 /// <summary>
 /// Booth screen: preview, countdown, review/retake (M2), template + filter choice and strip preview (M3),
-/// plus developer tools for simulating failures. Printing and payment screens follow in M4; kiosk polish in M6.
+/// PIN payment and printing (M4), plus developer tools for simulating failures. Kiosk polish follows in M6.
 /// </summary>
 public sealed partial class MainViewModel : ObservableObject
 {
     private readonly SessionController _controller;
     private readonly ICameraProvider _camera;
     private readonly ITemplateRepository _templates;
+    private readonly OperatorPinService _pins;
     private readonly FakeCameraProvider? _fakeCamera;
-    private readonly FakePrinterService _printer;
-    private readonly MockPaymentProvider _payment;
+    private readonly FakePrinterService? _fakePrinter;
     private readonly BoothSettings _settings;
     private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
     private int _previewPending;
+    private string _firstPin = string.Empty;
+    private string _setupError = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsIdle), nameof(IsAwaitingPayment), nameof(IsCapturing), nameof(IsReview), nameof(IsChoosing), nameof(IsPreview), nameof(ShowShotRow), nameof(ShowStageMessage), nameof(ShowCancel), nameof(StatusText), nameof(StageMessage))]
+    [NotifyPropertyChangedFor(nameof(IsIdle), nameof(IsAwaitingPayment), nameof(IsCapturing), nameof(IsReview), nameof(IsChoosing), nameof(IsPreview), nameof(ShowShotRow), nameof(ShowStageMessage), nameof(ShowCancel), nameof(StatusText), nameof(StageMessage), nameof(ShowPinPad), nameof(ShowStart), nameof(PinTitle), nameof(PinHint), nameof(PinSubmitText))]
     private SessionState _state = SessionState.Idle;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSettingUpPin), nameof(ShowPinPad), nameof(ShowStageMessage), nameof(ShowStart), nameof(PinTitle), nameof(PinHint), nameof(PinSubmitText), nameof(StatusText), nameof(StageMessage))]
+    [NotifyCanExecuteChangedFor(nameof(StartCommand))]
+    private PinSetupPhase _setupPhase = PinSetupPhase.Checking;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SubmitPinCommand))]
+    private bool _isSubmittingPin;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasCountdown))]
@@ -49,9 +72,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _cameraFailsOnCapture;
-
-    [ObservableProperty]
-    private bool _declinePayment;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SelectCommand))]
@@ -78,22 +98,28 @@ public sealed partial class MainViewModel : ObservableObject
         SessionController controller,
         ICameraProvider camera,
         ITemplateRepository templates,
-        FakePrinterService printer,
-        MockPaymentProvider payment,
+        IPrinterService printer,
+        OperatorPinService pins,
         BoothSettings settings,
         StartupOptions startup,
-        FakeCameraProvider? fakeCamera = null)
+        FakeCameraProvider? fakeCamera = null,
+        FakePrinterService? fakePrinter = null)
     {
         _controller = controller;
         _camera = camera;
         _templates = templates;
+        _pins = pins;
         _fakeCamera = fakeCamera;
-        _printer = printer;
-        _payment = payment;
+        _fakePrinter = fakePrinter;
         _settings = settings;
+        Pin = new PinPadViewModel(() => _controller.NotifyActivity());
+        Pin.PropertyChanged += (_, _) => SubmitPinCommand.NotifyCanExecuteChanged();
         CameraModeText = fakeCamera is not null
             ? "Camera: fake test pattern (--fake)"
             : $"Camera: webcam index {startup.CameraIndex} (change with --camera-index N)";
+        PrinterModeText = printer is SystemPrinterService system
+            ? $"Printer: {system.Description}"
+            : "Printer: fake, nothing is printed (--fake)";
 
         _controller.StateChanged += (_, e) => Post(() => OnStateChanged(e));
         _controller.CountdownTick += (_, seconds) => Post(() =>
@@ -106,11 +132,18 @@ public sealed partial class MainViewModel : ObservableObject
             Append($"Session ended: {s.Outcome}, paid={s.Paid}, amount={s.AmountMinor} {s.CurrencyCode}");
         });
         _camera.PreviewFrame += OnPreviewFrame;
+        _ = InitializePinAsync();
     }
 
     public string CameraModeText { get; }
 
+    public string PrinterModeText { get; }
+
+    public PinPadViewModel Pin { get; }
+
     public bool HasFakeCamera => _fakeCamera is not null;
+
+    public bool HasFakePrinter => _fakePrinter is not null;
 
     public ObservableCollection<string> Events { get; } = [];
 
@@ -143,13 +176,40 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasCountdown => !string.IsNullOrEmpty(CountdownText);
 
     /// <summary>The plain text panel is used by every screen that has no dedicated layout.</summary>
-    public bool ShowStageMessage => !(IsCapturing || IsChoosing || IsPreview);
+    public bool ShowStageMessage => !(IsCapturing || IsChoosing || IsPreview || ShowPinPad);
+
+    public bool IsSettingUpPin => SetupPhase is PinSetupPhase.Choose or PinSetupPhase.Confirm;
+
+    /// <summary>The PIN pad serves two screens: the one-time PIN setup and the payment confirmation.</summary>
+    public bool ShowPinPad => IsAwaitingPayment || (IsIdle && IsSettingUpPin);
+
+    public bool ShowStart => IsIdle && SetupPhase == PinSetupPhase.Done;
+
+    public string PinTitle => IsAwaitingPayment
+        ? $"Please pay {PriceText}"
+        : SetupPhase == PinSetupPhase.Confirm ? "Repeat the PIN" : "Set the operator PIN";
+
+    public string PinHint => IsAwaitingPayment
+        ? "Attendant: enter your PIN once the payment is received."
+        : SetupPhase == PinSetupPhase.Confirm
+            ? "Enter the same PIN again."
+            : $"{PinPolicy.MinLength} to {PinPolicy.MaxLength} digits. It confirms every payment, so keep it private.";
+
+    public string PinSubmitText => IsAwaitingPayment
+        ? "Confirm payment"
+        : SetupPhase == PinSetupPhase.Confirm ? "Save PIN" : "Next";
 
     public string PriceText => $"{_settings.PriceMinor.ToString("N0", CultureInfo.InvariantCulture)} {_settings.CurrencyCode}";
 
     public string StatusText => State switch
     {
-        SessionState.Idle => "Ready for the next guest",
+        SessionState.Idle => SetupPhase switch
+        {
+            PinSetupPhase.Done => "Ready for the next guest",
+            PinSetupPhase.Failed => "The operator PIN needs attention",
+            PinSetupPhase.Checking => "Starting...",
+            _ => "First start: set up the booth",
+        },
         SessionState.AwaitingPayment => $"Please pay {PriceText}",
         SessionState.Capturing => "Look at the camera!",
         SessionState.Review => "Happy with your photos?",
@@ -162,10 +222,15 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string StageMessage => State switch
     {
-        SessionState.Idle => string.IsNullOrEmpty(LastNotice) ? "Touch Start to take your photos" : LastNotice,
+        SessionState.Idle => SetupPhase switch
+        {
+            PinSetupPhase.Failed => _setupError,
+            PinSetupPhase.Checking => "Starting...",
+            _ => string.IsNullOrEmpty(LastNotice) ? "Touch Start to take your photos" : LastNotice,
+        },
         SessionState.AwaitingPayment => $"Waiting for payment confirmation ({PriceText})",
         SessionState.Review => "Retake any photo, or continue.",
-        SessionState.Printing => "Sending your strip to the printer (simulated until M4).",
+        SessionState.Printing => "Sending your strip to the printer...",
         SessionState.ThankYou => "Thank you!",
         _ => string.Empty,
     };
@@ -177,7 +242,13 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnSelectedFilterOptionChanged(FilterOption value) => _controller.NotifyActivity();
 
-    partial void OnPrinterFailsChanged(bool value) => _printer.FailAlways = value;
+    partial void OnPrinterFailsChanged(bool value)
+    {
+        if (_fakePrinter is not null)
+        {
+            _fakePrinter.FailAlways = value;
+        }
+    }
 
     partial void OnCameraFailsOnCaptureChanged(bool value)
     {
@@ -187,26 +258,114 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    partial void OnDeclinePaymentChanged(bool value) => _payment.Decline = value;
+    // ------------------------------------------------------------------ operator PIN
+
+    /// <summary>Decides whether this is the first run (no PIN yet) or a damaged PIN file needs the operator's attention.</summary>
+    private async Task InitializePinAsync()
+    {
+        try
+        {
+            SetupPhase = await _pins.IsConfiguredAsync() ? PinSetupPhase.Done : PinSetupPhase.Choose;
+        }
+        catch (Exception ex)
+        {
+            _setupError = $"{ex.Message} Please ask the operator.";
+            SetupPhase = PinSetupPhase.Failed;
+            Append($"Operator PIN could not be loaded: {ex.Message}");
+        }
+    }
+
+    private bool CanSubmitPin() => Pin.HasMinimumLength && !IsSubmittingPin;
+
+    /// <summary>One button for both PIN screens: it saves the new PIN on first run and confirms the payment otherwise.</summary>
+    [RelayCommand(CanExecute = nameof(CanSubmitPin))]
+    private async Task SubmitPinAsync()
+    {
+        var pin = Pin.Take();
+        IsSubmittingPin = true;
+        try
+        {
+            if (IsSettingUpPin)
+            {
+                await SubmitSetupPinAsync(pin);
+            }
+            else if (IsAwaitingPayment)
+            {
+                await SubmitPaymentPinAsync(pin);
+            }
+        }
+        finally
+        {
+            IsSubmittingPin = false;
+        }
+    }
+
+    private async Task SubmitSetupPinAsync(string pin)
+    {
+        if (SetupPhase == PinSetupPhase.Choose)
+        {
+            if (PinPolicy.Validate(pin) is { } problem)
+            {
+                Pin.Message = problem;
+                return;
+            }
+
+            _firstPin = pin;
+            Pin.Message = string.Empty;
+            SetupPhase = PinSetupPhase.Confirm;
+            return;
+        }
+
+        var expected = _firstPin;
+        _firstPin = string.Empty;
+        if (!string.Equals(pin, expected, StringComparison.Ordinal))
+        {
+            Pin.Message = "The two PINs do not match. Start again.";
+            SetupPhase = PinSetupPhase.Choose;
+            return;
+        }
+
+        try
+        {
+            await _pins.SetInitialPinAsync(pin);
+            Pin.Reset();
+            SetupPhase = PinSetupPhase.Done;
+            Append("Operator PIN saved");
+        }
+        catch (Exception ex)
+        {
+            Pin.Message = "The PIN could not be saved. Check the log and try again.";
+            SetupPhase = PinSetupPhase.Choose;
+            Append($"Saving the operator PIN failed: {ex.Message}");
+        }
+    }
+
+    private async Task SubmitPaymentPinAsync(string pin)
+    {
+        // On success the controller also runs the whole capture sequence before it returns.
+        var result = await _controller.ConfirmPaymentAsync(pin);
+        if (result.Status != PaymentStatus.Confirmed)
+        {
+            Pin.Message = result.Message ?? "The payment was not confirmed.";
+        }
+
+        Append($"Payment: {result.Status}{(result.Message is null ? string.Empty : $" ({result.Message})")}");
+    }
 
     // ------------------------------------------------------------------ guest commands
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanStart))]
     private async Task StartAsync()
     {
         LastNotice = string.Empty;
+        Pin.Reset();
         if (!await _controller.StartSessionAsync())
         {
             Append("Start rejected (a session is already running or the payment request failed)");
         }
     }
 
-    [RelayCommand]
-    private async Task ConfirmPaymentAsync()
-    {
-        var result = await _controller.ConfirmPaymentAsync(confirmation: null);
-        Append($"Payment: {result.Status}{(result.Message is null ? string.Empty : $" ({result.Message})")}");
-    }
+    private bool CanStart() => SetupPhase == PinSetupPhase.Done;
 
     [RelayCommand]
     private async Task RetakeAllAsync()
@@ -294,6 +453,11 @@ public sealed partial class MainViewModel : ObservableObject
     {
         State = e.To;
         CountdownText = string.Empty;
+        if (e.To == SessionState.AwaitingPayment || e.From == SessionState.AwaitingPayment)
+        {
+            Pin.Reset(); // a PIN typed for one guest is never kept for the next
+        }
+
         Append($"{e.From} -> {e.To} ({e.Trigger}){(e.Outcome is { } o ? $" outcome={o}" : string.Empty)}");
 
         if (e.From == SessionState.Idle)
