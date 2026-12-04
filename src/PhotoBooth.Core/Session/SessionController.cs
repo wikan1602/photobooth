@@ -28,11 +28,14 @@ public sealed class SessionController : IDisposable
     private readonly IPrinterService _printer;
     private readonly IPaymentProvider _payments;
     private readonly IStripRenderer _renderer;
-    private readonly BoothSettings _settings;
     private readonly TimeProvider _time;
     private readonly ILogger<SessionController> _logger;
     private readonly SessionStateMachine _machine = new();
     private readonly object _gate = new();
+
+    // Settings of the running session, and the ones the next session will use (changed from the admin dashboard).
+    private BoothSettings _settings;
+    private BoothSettings _nextSettings;
 
     // Per-session data, guarded by _gate.
     private Guid _sessionId = Guid.Empty;
@@ -62,6 +65,7 @@ public sealed class SessionController : IDisposable
         _payments = payments;
         _renderer = renderer;
         _settings = settings;
+        _nextSettings = settings;
         _time = time;
         _logger = logger;
         _camera.Faulted += OnCameraFaulted;
@@ -78,6 +82,25 @@ public sealed class SessionController : IDisposable
     public event EventHandler<SessionSummary>? SessionEnded;
 
     public SessionState State => _machine.State;
+
+    /// <summary>Settings of the current session (or of the next one while Idle).</summary>
+    public BoothSettings Settings
+    {
+        get { lock (_gate) { return _sessionId == Guid.Empty ? _nextSettings : _settings; } }
+    }
+
+    /// <summary>Validates new settings and uses them from the next session on; a running session is not affected.</summary>
+    /// <exception cref="ArgumentException">A setting is out of range.</exception>
+    public void ApplySettings(BoothSettings settings)
+    {
+        settings.Validate();
+        lock (_gate)
+        {
+            _nextSettings = settings;
+        }
+
+        _logger.LogInformation("Booth settings changed; they apply from the next session");
+    }
 
     public SessionOutcome? LastOutcome { get; private set; }
 
@@ -583,6 +606,7 @@ public sealed class SessionController : IDisposable
             if (result.From == SessionState.Idle)
             {
                 _sessionId = Guid.NewGuid();
+                _settings = _nextSettings;
                 _sessionCts = new CancellationTokenSource();
                 _startedAt = _time.GetUtcNow();
                 _payment = null;
