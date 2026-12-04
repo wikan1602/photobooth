@@ -19,7 +19,20 @@ public partial class MainWindow : Window
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (!_viewModel.ShowPinPad)
+
+        // The admin login pad wins while it is shown; the dashboard's text boxes get their keys normally.
+        var admin = _viewModel.Admin;
+        PinPadViewModel pad;
+        ICommand submit;
+        if (admin.ShowLogin)
+        {
+            (pad, submit) = (admin.Pin, admin.UnlockCommand);
+        }
+        else if (!admin.IsOpen && _viewModel.ShowPinPad)
+        {
+            (pad, submit) = (_viewModel.Pin, _viewModel.SubmitPinCommand);
+        }
+        else
         {
             return;
         }
@@ -33,19 +46,19 @@ public partial class MainWindow : Window
 
         if (digit is { } d)
         {
-            _viewModel.Pin.AddDigitCommand.Execute(d.ToString());
+            pad.AddDigitCommand.Execute(d.ToString());
             e.Handled = true;
         }
         else if (e.Key == Key.Back)
         {
-            _viewModel.Pin.BackspaceCommand.Execute(null);
+            pad.BackspaceCommand.Execute(null);
             e.Handled = true;
         }
         else if (e.Key == Key.Enter)
         {
-            if (_viewModel.SubmitPinCommand.CanExecute(null))
+            if (submit.CanExecute(null))
             {
-                _viewModel.SubmitPinCommand.Execute(null);
+                submit.Execute(null);
             }
 
             e.Handled = true;

@@ -8,6 +8,7 @@ using PhotoBooth.Core.Abstractions;
 using PhotoBooth.Core.Models;
 using PhotoBooth.Core.Security;
 using PhotoBooth.Core.Session;
+using PhotoBooth.Core.Templates;
 using PhotoBooth.Infrastructure.Fakes;
 using PhotoBooth.Infrastructure.Printing;
 
@@ -35,7 +36,7 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly OperatorPinService _pins;
     private readonly FakeCameraProvider? _fakeCamera;
     private readonly FakePrinterService? _fakePrinter;
-    private readonly BoothSettings _settings;
+    private readonly ITemplatePreferencesStore _preferences;
     private readonly SynchronizationContext? _ui = SynchronizationContext.Current;
     private int _previewPending;
     private string _firstPin = string.Empty;
@@ -98,9 +99,10 @@ public sealed partial class MainViewModel : ObservableObject
         SessionController controller,
         ICameraProvider camera,
         ITemplateRepository templates,
+        ITemplatePreferencesStore preferences,
         IPrinterService printer,
         OperatorPinService pins,
-        BoothSettings settings,
+        AdminViewModel admin,
         StartupOptions startup,
         FakeCameraProvider? fakeCamera = null,
         FakePrinterService? fakePrinter = null)
@@ -111,7 +113,8 @@ public sealed partial class MainViewModel : ObservableObject
         _pins = pins;
         _fakeCamera = fakeCamera;
         _fakePrinter = fakePrinter;
-        _settings = settings;
+        _preferences = preferences;
+        Admin = admin;
         Pin = new PinPadViewModel(() => _controller.NotifyActivity());
         Pin.PropertyChanged += (_, _) => SubmitPinCommand.NotifyCanExecuteChanged();
         CameraModeText = fakeCamera is not null
@@ -140,6 +143,8 @@ public sealed partial class MainViewModel : ObservableObject
     public string PrinterModeText { get; }
 
     public PinPadViewModel Pin { get; }
+
+    public AdminViewModel Admin { get; }
 
     public bool HasFakeCamera => _fakeCamera is not null;
 
@@ -199,7 +204,7 @@ public sealed partial class MainViewModel : ObservableObject
         ? "Confirm payment"
         : SetupPhase == PinSetupPhase.Confirm ? "Save PIN" : "Next";
 
-    public string PriceText => $"{_settings.PriceMinor.ToString("N0", CultureInfo.InvariantCulture)} {_settings.CurrencyCode}";
+    public string PriceText => $"{_controller.Settings.PriceMinor.ToString("N0", CultureInfo.InvariantCulture)} {_controller.Settings.CurrencyCode}";
 
     public string StatusText => State switch
     {
@@ -467,7 +472,7 @@ public sealed partial class MainViewModel : ObservableObject
         else if (e.To == SessionState.Capturing && e.From == SessionState.AwaitingPayment)
         {
             Slots.Clear();
-            for (var i = 0; i < _settings.ShotCount; i++)
+            for (var i = 0; i < _controller.Settings.ShotCount; i++)
             {
                 Slots.Add(new ShotSlotViewModel(i, RetakeShotAsync));
             }
@@ -503,9 +508,10 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             var previousId = SelectedTemplate?.Id;
+            var shotCount = _controller.Settings.ShotCount;
             var all = await _templates.GetAllAsync();
-            var fitting = all
-                .Where(t => t.SlotCount == _settings.ShotCount)
+            var preferences = await _preferences.GetPreferencesAsync();
+            var fitting = TemplatePreferences.ForGuests(all, preferences, shotCount)
                 .Select(t => new TemplateOption(t.Id, t.Name, t.SlotCount))
                 .ToList();
 
@@ -517,7 +523,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             SelectedTemplate = fitting.FirstOrDefault(t => t.Id == previousId) ?? fitting.FirstOrDefault();
             NoTemplatesMessage = fitting.Count == 0
-                ? $"No template is available for {_settings.ShotCount} photos. Please ask the operator."
+                ? $"No template is available for {shotCount} photos. Please ask the operator."
                 : string.Empty;
         }
         catch (Exception ex)

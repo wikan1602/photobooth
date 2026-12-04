@@ -9,7 +9,9 @@ using PhotoBooth.Core.Security;
 using PhotoBooth.Core.Session;
 using PhotoBooth.Infrastructure.Camera;
 using PhotoBooth.Infrastructure.Fakes;
+using PhotoBooth.Core.Templates;
 using PhotoBooth.Infrastructure.Payments;
+using PhotoBooth.Infrastructure.Persistence;
 using PhotoBooth.Infrastructure.Printing;
 using PhotoBooth.Infrastructure.Rendering;
 using PhotoBooth.Infrastructure.Security;
@@ -58,6 +60,7 @@ public partial class App : Application
             args.SetObserved();
         };
 
+        _services.GetRequiredService<SessionRecorder>(); // starts recording finished sessions
         _services.GetRequiredService<MainWindow>().Show();
     }
 
@@ -112,7 +115,15 @@ public partial class App : Application
 
         services.AddSingleton(startup);
         services.AddSingleton(TimeProvider.System);
-        services.AddSingleton(new BoothSettings());
+
+        // History, settings and template preferences live in one SQLite file; paid strips are kept as PNG files.
+        var store = new SqliteBoothStore(Path.Combine(startup.DataRoot, "photobooth.db"));
+        services.AddSingleton(store);
+        services.AddSingleton<ISessionStore>(store);
+        services.AddSingleton<IBoothSettingsStore>(store);
+        services.AddSingleton<ITemplatePreferencesStore>(store);
+        services.AddSingleton<IStripArchive>(new FileStripArchive(Path.Combine(startup.DataRoot, "strips")));
+        services.AddSingleton(LoadSettings(store));
 
         // Camera: real webcam by default, test-pattern camera with --fake.
         if (startup.FakeDevices)
@@ -154,13 +165,36 @@ public partial class App : Application
         // Templates are JSON files next to the executable; the strip is drawn with SkiaSharp.
         services.AddSingleton(sp => new JsonTemplateRepository(
             Path.Combine(AppContext.BaseDirectory, "templates"), sp.GetRequiredService<ILogger<JsonTemplateRepository>>()));
-        services.AddSingleton<ITemplateRepository>(sp => sp.GetRequiredService<JsonTemplateRepository>());
+        services.AddSingleton<ITemplateRepository>(sp => new PreferredTemplateRepository(
+            sp.GetRequiredService<JsonTemplateRepository>(), sp.GetRequiredService<ITemplatePreferencesStore>()));
         services.AddSingleton<IStripRenderer, SkiaStripRenderer>();
 
         services.AddSingleton<SessionController>();
+        services.AddSingleton<SessionRecorder>();
+        services.AddSingleton<AdminViewModel>();
         services.AddSingleton<MainViewModel>();
         services.AddTransient<MainWindow>();
 
         return services.BuildServiceProvider();
+    }
+
+    /// <summary>Saved settings if the operator ever saved some and they are still valid, else the defaults.</summary>
+    private static BoothSettings LoadSettings(IBoothSettingsStore store)
+    {
+        try
+        {
+            var saved = Task.Run(() => store.LoadSettingsAsync()).GetAwaiter().GetResult();
+            if (saved is not null)
+            {
+                saved.Validate();
+                return saved;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Saved booth settings could not be used; starting with the defaults");
+        }
+
+        return new BoothSettings();
     }
 }
