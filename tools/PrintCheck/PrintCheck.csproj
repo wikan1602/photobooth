@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Not part of PhotoBooth.sln. Prints one rendered strip through the real printing service and checks the result. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <NoWarn>$(NoWarn);CS0618</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\PhotoBooth.Core\PhotoBooth.Core.csproj" />
+    <ProjectReference Include="..\..\src\PhotoBooth.Infrastructure\PhotoBooth.Infrastructure.csproj" />
+  </ItemGroup>
+
+</Project>
