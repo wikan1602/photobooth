@@ -2,7 +2,15 @@
 
   <PropertyGroup>
     <TargetFramework>net8.0-windows</TargetFramework>
+    <!-- Only for System.Drawing.Printing (GDI+ printing). It ships in the Windows desktop framework, so no NuGet package
+         is needed; no WinForms controls are used. -->
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The desktop SDK drops the implicit System.IO using; the rest of this project expects it. -->
+    <Using Include="System.IO" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="SkiaSharp" />
