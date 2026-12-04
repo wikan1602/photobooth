@@ -3,7 +3,7 @@
 A self-service photo booth kiosk for Windows, built as a portfolio project to practise .NET desktop
 development, peripheral integration (webcam, printer) and clean, testable architecture.
 
-> **Status: work in progress (milestone 4 of 6).** This is a learning/portfolio project. It has not been
+> **Status: work in progress (milestone 5 of 6).** This is a learning/portfolio project. It has not been
 > deployed or tested in a real-world setting.
 
 The full README (architecture diagram, how to run with a webcam or fake devices, how to print-test with
@@ -29,6 +29,11 @@ PDF* (`--pdf-dir`): jobs are saved as PDF files without any dialog.
 
 Payment is manual: on first start the operator sets a 4-8 digit PIN; during a session the attendant takes the cash
 and types the PIN on the on-screen pad. Five wrong PINs lock the pad for 30 seconds. There is no payment gateway.
+
+The **Admin** button on the start screen opens a PIN-protected dashboard: sessions and revenue per day and month,
+the recent sessions (paid ones that failed to print are marked for a manual reprint), template management (enable,
+default, edit the text lines) and booth settings (price, photos per session, timers). Everything is stored in a local
+SQLite database under `%LocalAppData%\PhotoBooth`.
 
 ## Templates and filters
 

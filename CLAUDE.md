@@ -23,6 +23,9 @@ dotnet run --project src/PhotoBooth.App -- --data-dir C:\temp\pb # PIN file + pr
 ```
 `--printer`/`--pdf-dir` win over `--fake`, so the fake camera can be combined with real printing.
 First start asks for an operator PIN (4-8 digits); the attendant types it on the pad to confirm each payment.
+The "Admin" button (Idle screen) opens the dashboard with the same PIN.
+- Data folder (`%LocalAppData%\PhotoBooth` or `--data-dir`): `photobooth.db` (SQLite: sessions, settings, template
+  preferences), `operator-pin.json`, `strips\yyyy-MM\*.png` (paid strips), `prints\*.pdf` (PDF printer).
 - Environment: only .NET SDK 10 is installed, projects target `net8.0` (runtimes 8.0.x are installed).
   `dotnet new` templates only offer net10.0, so csproj files are written by hand.
 - Logs: `%LocalAppData%\PhotoBooth\logs\photobooth-<date>.log` (Serilog, rolling daily, 14 files).
@@ -125,6 +128,21 @@ dotnet run --project tools/SampleStripRenderer -- templates docs/samples
 25. **Infrastructure uses `UseWindowsForms`** only to get `System.Drawing.Printing` (part of the Windows desktop
     framework, no NuGet). It also drops the implicit `System.IO` using, so the csproj adds it back.
 
+26. **Storage = one SQLite file via EF Core**, schema made with `EnsureCreated` (no migrations in the MVP; a schema
+    change means deleting `photobooth.db`). `SqliteBoothStore` implements `ISessionStore`, `IBoothSettingsStore` and
+    `ITemplatePreferencesStore`, with a short-lived context per call. Times are Unix ms (SQLite cannot compare
+    `DateTimeOffset`); settings are one JSON row so new settings need no schema change.
+27. **Reports are computed in Core** (`SalesReport`) from the sessions of the period, not in SQL: local days of the
+    booth, empty days listed, revenue = every paid session (including paid ones that failed to print, which are
+    counted as "not printed" / CHECK). One currency, no conversion.
+28. **`SessionRecorder`** listens to `SessionEnded`, keeps the strip PNG of paid sessions (`FileStripArchive`) and
+    stores the session; failures are logged and never reach the guest.
+29. **Settings changes apply from the next session** (`SessionController.ApplySettings`); a running session keeps its
+    own. Saved settings that no longer validate fall back to defaults at startup.
+30. **Template preferences** (enabled, default, text lines) are applied by `PreferredTemplateRepository` (renderer) and
+    `TemplatePreferences.ForGuests` (choose screen: enabled, right photo count, default first). Only text that differs
+    from the template file is stored. The admin dashboard is a full-window overlay; it opens only from Idle.
+
 ## Key interfaces (Core)
 `ICameraProvider`, `IPrinterService`, `IPaymentProvider`, `IStripRenderer`, `ITemplateRepository`.
 A DSLR camera provider must be addable without changing Core.
@@ -140,8 +158,8 @@ Serilog, Serilog.Sinks.File, Serilog.Extensions.Logging, Microsoft.NET.Test.Sdk,
 xunit.runner.visualstudio.
 Added in M2: OpenCvSharp4 + OpenCvSharp4.runtime.win (4.13.0.20261107, Infrastructure only).
 Added in M3: SkiaSharp 4.157.0 (Infrastructure only, plus the two tools).
-Approved for later milestones (not added yet):
-Microsoft.EntityFrameworkCore.Sqlite (8.x), Microsoft.EntityFrameworkCore.Design (8.x, dev-only).
+Added in M5: Microsoft.EntityFrameworkCore.Sqlite 8.0.11 (Infrastructure only).
+Approved but not used: Microsoft.EntityFrameworkCore.Design (no migrations yet).
 Deliberately not used: Moq, FluentAssertions, Generic Host, OpenCvSharp WPF extensions.
 
 ## Milestones
@@ -149,7 +167,7 @@ Deliberately not used: Moq, FluentAssertions, Generic Host, OpenCvSharp WPF exte
 - [x] **M2** Webcam preview + capture in WPF, countdown overlay, retake (single shot or all)
 - [x] **M3** Layout engine, JSON templates (4 samples), filters, render 600x1800 PNG, choose + preview screens, tests
 - [x] **M4** Printing service (2x6 in) + print-to-PDF verification, manual PIN payment flow
-- [ ] **M5** SQLite storage + admin dashboard (PIN-protected), settings
+- [x] **M5** SQLite storage + admin dashboard (PIN-protected), settings
 - [ ] **M6** Kiosk polish (fullscreen, touch, inactivity), error handling, README, demo GIF instructions
 
 ## Test status
@@ -163,7 +181,10 @@ printer is not installed). Driven with UI Automation: first-run PIN setup (short
 wrong PIN then right PIN, full session to a PDF, PIN survives a restart, lockout, a missing printer ends at Idle with
 "printing failed" after 3 attempts, and one session with the real webcam (index 2) into a PDF. The PDF is a 4 x 6 in
 page with the strip at 2 x 6 in, centred. Not verified: a physical printer (hard margins, paper/ink status).
-Not covered by unit tests: `GdiPrintBackend` beyond that PDF test, `OpenCvVideoSource` itself and the WPF view (checked by hand / UI Automation).
+M5: 397 tests (+ sales report by day/month/local time, template preferences, SQLite store round trips, session
+recorder + strip archive, settings applied from the next session). Kept deliberately light (MVP): one smoke run of
+the app (admin PIN login, dashboard, back to the booth); the admin tabs were not clicked through by automation.
+Not covered by unit tests: the admin view model and XAML, `GdiPrintBackend` beyond that PDF test, `OpenCvVideoSource` itself and the WPF view (checked by hand / UI Automation).
 M3 screens were driven with UI Automation in `--fake` mode: pay, 4 shots, choose Sunset + Sepia, preview
 (strip shown at 1:3), Change keeps the choice, Film Night + Vintage, Print, Thank you, back to Idle. A 4-shot booth
 lists 3 templates (the 3-slot "Mint Trio" is hidden). A render takes about 200 ms.
