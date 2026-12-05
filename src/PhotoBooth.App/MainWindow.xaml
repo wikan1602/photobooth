@@ -2,9 +2,10 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:PhotoBooth.App.Views"
-        Title="Photo Booth - M5 (history and admin)"
+        Title="Photo Booth"
         Width="1360" Height="860" MinWidth="1000" MinHeight="680"
-        WindowStartupLocation="CenterScreen">
+        WindowStartupLocation="CenterScreen"
+        Stylus.IsPressAndHoldEnabled="False">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
 
@@ -61,8 +62,8 @@
     <Grid Margin="16">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="16" />
-            <ColumnDefinition Width="320" />
+            <ColumnDefinition x:Name="DevGapColumn" Width="16" />
+            <ColumnDefinition x:Name="DevToolsColumn" Width="320" />
         </Grid.ColumnDefinitions>
 
         <!-- ===================== Booth ===================== -->
@@ -76,8 +77,10 @@
 
             <StackPanel Grid.Row="0" Margin="0,0,0,10">
                 <TextBlock Text="{Binding StatusText}" FontSize="34" FontWeight="Bold" />
-                <TextBlock Text="{Binding CameraModeText}" Foreground="Gray" Margin="0,2,0,0" />
-                <TextBlock Text="{Binding PrinterModeText}" Foreground="Gray" Margin="0,0,0,0" TextTrimming="CharacterEllipsis" />
+                <StackPanel Visibility="{Binding ShowDeveloperInfo, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding CameraModeText}" Foreground="Gray" Margin="0,2,0,0" />
+                    <TextBlock Text="{Binding PrinterModeText}" Foreground="Gray" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
             </StackPanel>
 
             <Border Grid.Row="1" Background="#101010" CornerRadius="8" ClipToBounds="True">
@@ -140,7 +143,7 @@
                             <TextBlock DockPanel.Dock="Top" Text="{Binding NoTemplatesMessage}" Foreground="#FFB4A8"
                                        FontSize="20" TextWrapping="Wrap"
                                        Visibility="{Binding HasNoTemplates, Converter={StaticResource BoolToVis}}" />
-                            <ListBox x:Name="TemplateList" ItemsSource="{Binding Templates}"
+                            <ListBox x:Name="TemplateList" ScrollViewer.PanningMode="VerticalOnly" ItemsSource="{Binding Templates}"
                                      SelectedItem="{Binding SelectedTemplate}" ItemContainerStyle="{StaticResource ChoiceItem}"
                                      Background="Transparent" BorderThickness="0" AutomationProperties.Name="Templates">
                                 <ListBox.ItemTemplate>
@@ -160,7 +163,7 @@
                             <TextBlock DockPanel.Dock="Bottom" Text="Creating your preview..." Foreground="#DDDDDD" FontSize="18"
                                        Margin="0,6,0,0"
                                        Visibility="{Binding IsRendering, Converter={StaticResource BoolToVis}}" />
-                            <ListBox x:Name="FilterList" ItemsSource="{Binding FilterOptions}"
+                            <ListBox x:Name="FilterList" ScrollViewer.PanningMode="VerticalOnly" ItemsSource="{Binding FilterOptions}"
                                      SelectedItem="{Binding SelectedFilterOption}" ItemContainerStyle="{StaticResource ChoiceItem}"
                                      Background="Transparent" BorderThickness="0" AutomationProperties.Name="Filters">
                                 <ListBox.ItemTemplate>
@@ -245,7 +248,7 @@
         </Grid>
 
         <!-- ===================== Developer tools ===================== -->
-        <Grid Grid.Column="2">
+        <Grid Grid.Column="2" Visibility="{Binding ShowDeveloperInfo, Converter={StaticResource BoolToVis}}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />

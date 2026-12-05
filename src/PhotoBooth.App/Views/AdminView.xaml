@@ -44,7 +44,8 @@
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button Content="Refresh" Style="{StaticResource AdminButton}" Command="{Binding RefreshCommand}" />
-                    <Button Content="Lock and close" Style="{StaticResource AdminButton}" Command="{Binding CloseCommand}" Margin="0" />
+                    <Button Content="Lock and close" Style="{StaticResource AdminButton}" Command="{Binding CloseCommand}" />
+                    <Button Content="Exit app" Style="{StaticResource AdminButton}" Command="{Binding ExitAppCommand}" Margin="0" />
                 </StackPanel>
                 <TextBlock Text="Admin dashboard" FontSize="28" FontWeight="SemiBold" />
             </DockPanel>
@@ -89,7 +90,7 @@
                             <Button Content="Save templates" Style="{StaticResource AdminButton}" Command="{Binding SaveTemplatesCommand}" />
                             <TextBlock Text="{Binding TemplatesMessage}" VerticalAlignment="Center" TextWrapping="Wrap" />
                         </StackPanel>
-                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" PanningMode="VerticalOnly">
                             <ItemsControl ItemsSource="{Binding Templates}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>

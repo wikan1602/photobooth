@@ -10,7 +10,8 @@ namespace PhotoBooth.App;
 /// <c>--camera-index N</c> picks the OpenCV device index (default 0);
 /// <c>--printer "name"</c> prints on that installed printer (default: the Windows default printer);
 /// <c>--pdf-dir path</c> prints to PDF files in that folder (uses "Microsoft Print to PDF" unless --printer is given);
-/// <c>--data-dir path</c> keeps settings, the PIN file and PDF prints there instead of under %LocalAppData%\PhotoBooth.
+/// <c>--data-dir path</c> keeps settings, the PIN file and PDF prints there instead of under %LocalAppData%\PhotoBooth;
+/// <c>--kiosk</c> runs fullscreen, always on top, without the developer panel.
 /// An explicit <c>--printer</c> or <c>--pdf-dir</c> wins over <c>--fake</c>, so the fake camera can be used with real printing.
 /// </summary>
 public sealed record StartupOptions(
@@ -19,7 +20,8 @@ public sealed record StartupOptions(
     string? PrinterName,
     string? PdfDirectory,
     string? DataDirectory,
-    IReadOnlyList<string> Warnings)
+    IReadOnlyList<string> Warnings,
+    bool Kiosk = false)
 {
     public const string PdfPrinterName = "Microsoft Print to PDF";
 
@@ -34,6 +36,7 @@ public sealed record StartupOptions(
     public static StartupOptions Parse(IReadOnlyList<string> args)
     {
         var fake = false;
+        var kiosk = false;
         var index = 0;
         string? printer = null;
         string? pdfDirectory = null;
@@ -46,6 +49,10 @@ public sealed record StartupOptions(
             {
                 case "--fake":
                     fake = true;
+                    break;
+
+                case "--kiosk":
+                    kiosk = true;
                     break;
 
                 case "--camera-index":
@@ -85,7 +92,7 @@ public sealed record StartupOptions(
             warnings.Add($"--pdf-dir only applies to '{PdfPrinterName}'; '{printer}' prints on paper.");
         }
 
-        return new StartupOptions(fake, index, printer, pdfDirectory, dataDirectory, warnings);
+        return new StartupOptions(fake, index, printer, pdfDirectory, dataDirectory, warnings, kiosk);
     }
 
     private static string? TakeValue(IReadOnlyList<string> args, ref int i, string name, List<string> warnings)

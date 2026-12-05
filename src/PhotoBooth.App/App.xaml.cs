@@ -37,10 +37,10 @@ public partial class App : Application
         }
 
         Log.Information(
-            "Starting PhotoBooth (fake devices: {Fake}, camera index: {Index}, printer: {Printer}, data folder: {DataRoot})",
+            "Starting PhotoBooth (fake devices: {Fake}, camera index: {Index}, printer: {Printer}, data folder: {DataRoot}, kiosk: {Kiosk})",
             startup.FakeDevices, startup.CameraIndex,
-            startup.UsesFakePrinter ? "fake" : startup.EffectivePrinterName ?? "Windows default", startup.DataRoot);
-        _services = BuildServices(startup);
+            startup.UsesFakePrinter ? "fake" : startup.EffectivePrinterName ?? "Windows default", startup.DataRoot,
+            startup.Kiosk);
 
         // Last line of defence: log, abandon the session, and keep the kiosk alive.
         DispatcherUnhandledException += (_, args) =>
@@ -60,8 +60,21 @@ public partial class App : Application
             args.SetObserved();
         };
 
-        _services.GetRequiredService<SessionRecorder>(); // starts recording finished sessions
-        _services.GetRequiredService<MainWindow>().Show();
+        // A broken data folder or database must end with a clear message, not a silent crash.
+        try
+        {
+            _services = BuildServices(startup);
+            _services.GetRequiredService<SessionRecorder>(); // starts recording finished sessions
+            _services.GetRequiredService<MainWindow>().Show();
+        }
+        catch (Exception ex)
+        {
+            Log.Fatal(ex, "PhotoBooth could not start");
+            MessageBox.Show(
+                $"PhotoBooth could not start:\n\n{ex.Message}\n\nDetails are in the log folder:\n{LogDirectory}",
+                "PhotoBooth", MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)
@@ -92,15 +105,15 @@ public partial class App : Application
         }
     }
 
+    private static readonly string LogDirectory = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoBooth", "logs");
+
     private static void ConfigureLogging()
     {
-        var logDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoBooth", "logs");
-
         Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Debug()
             .WriteTo.File(
-                Path.Combine(logDirectory, "photobooth-.log"),
+                Path.Combine(LogDirectory, "photobooth-.log"),
                 rollingInterval: RollingInterval.Day,
                 retainedFileCountLimit: 14,
                 outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}")

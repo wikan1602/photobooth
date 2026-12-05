@@ -117,6 +117,7 @@ public sealed partial class MainViewModel : ObservableObject
         Admin = admin;
         Pin = new PinPadViewModel(() => _controller.NotifyActivity());
         Pin.PropertyChanged += (_, _) => SubmitPinCommand.NotifyCanExecuteChanged();
+        ShowDeveloperInfo = !startup.Kiosk;
         CameraModeText = fakeCamera is not null
             ? "Camera: fake test pattern (--fake)"
             : $"Camera: webcam index {startup.CameraIndex} (change with --camera-index N)";
@@ -139,6 +140,9 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     public string CameraModeText { get; }
+
+    /// <summary>Device lines and the developer panel are for the operator's desk, not for a kiosk screen.</summary>
+    public bool ShowDeveloperInfo { get; }
 
     public string PrinterModeText { get; }
 

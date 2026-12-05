@@ -19,6 +19,9 @@ public sealed partial class AdminViewModel : ObservableObject
     private const int MonthlyMonths = 12;
     private const int RecentSessionCount = 50;
 
+    /// <summary>An unattended dashboard locks itself, so a guest never finds it open.</summary>
+    public static readonly TimeSpan AutoLockAfter = TimeSpan.FromMinutes(2);
+
     private readonly OperatorPinService _pins;
     private readonly ISessionStore _sessions;
     private readonly IBoothSettingsStore _settingsStore;
@@ -26,6 +29,8 @@ public sealed partial class AdminViewModel : ObservableObject
     private readonly JsonTemplateRepository _templateFiles;
     private readonly SessionController _controller;
     private readonly TimeProvider _time;
+    private ITimer? _idleTimer;
+    private SynchronizationContext? _ui;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowLogin), nameof(ShowDashboard))]
@@ -104,20 +109,57 @@ public sealed partial class AdminViewModel : ObservableObject
 
     public ObservableCollection<TemplateSettingsItem> Templates { get; } = [];
 
+    /// <summary>Raised when the operator asks to quit the app (the only way out of kiosk mode besides Alt+F4).</summary>
+    public event EventHandler? ExitRequested;
+
+    /// <summary>Any touch, click or key while the admin view is open restarts the auto-lock timer.</summary>
+    public void NotifyActivity()
+    {
+        if (IsOpen)
+        {
+            _idleTimer?.Change(AutoLockAfter, Timeout.InfiniteTimeSpan);
+        }
+    }
+
     [RelayCommand]
     private void Open()
     {
         Pin.Reset();
         IsUnlocked = false;
         IsOpen = true;
+
+        _ui = SynchronizationContext.Current;
+        _idleTimer?.Dispose();
+        _idleTimer = _time.CreateTimer(_ => OnIdle(), null, AutoLockAfter, Timeout.InfiniteTimeSpan);
     }
 
     [RelayCommand]
     private void Close()
     {
+        _idleTimer?.Dispose();
+        _idleTimer = null;
         Pin.Reset();
         IsUnlocked = false;
         IsOpen = false;
+    }
+
+    [RelayCommand]
+    private void ExitApp()
+    {
+        Close();
+        ExitRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void OnIdle()
+    {
+        if (_ui is { } ui)
+        {
+            ui.Post(_ => Close(), null);
+        }
+        else
+        {
+            Close();
+        }
     }
 
     private bool CanUnlock() => Pin.HasMinimumLength;

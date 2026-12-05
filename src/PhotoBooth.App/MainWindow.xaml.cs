@@ -13,12 +13,38 @@ public partial class MainWindow : Window
         InitializeComponent();
         _viewModel = viewModel;
         DataContext = viewModel;
+
+        viewModel.Admin.ExitRequested += (_, _) => Close();
+
+        if (!viewModel.ShowDeveloperInfo)
+        {
+            // Kiosk: borderless fullscreen on top, booth only.
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            WindowState = WindowState.Maximized;
+            Topmost = true;
+            DevGapColumn.Width = new GridLength(0);
+            DevToolsColumn.Width = new GridLength(0);
+        }
+    }
+
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseDown(e);
+        _viewModel.Admin.NotifyActivity();
+    }
+
+    protected override void OnPreviewTouchDown(TouchEventArgs e)
+    {
+        base.OnPreviewTouchDown(e);
+        _viewModel.Admin.NotifyActivity();
     }
 
     /// <summary>A hardware keyboard works on the PIN pad too; the on-screen keys remain the touch path.</summary>
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        _viewModel.Admin.NotifyActivity();
 
         // The admin login pad wins while it is shown; the dashboard's text boxes get their keys normally.
         var admin = _viewModel.Admin;
