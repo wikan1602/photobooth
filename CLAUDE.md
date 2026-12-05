@@ -20,6 +20,7 @@ dotnet run --project src/PhotoBooth.App -- --fake                # no hardware: 
 dotnet run --project src/PhotoBooth.App -- --pdf-dir C:\temp\prints   # print to PDF files (Microsoft Print to PDF)
 dotnet run --project src/PhotoBooth.App -- --printer "Name"      # a specific installed printer (default: Windows default)
 dotnet run --project src/PhotoBooth.App -- --data-dir C:\temp\pb # PIN file + prints here instead of %LocalAppData%\PhotoBooth
+dotnet run --project src/PhotoBooth.App -- --kiosk               # fullscreen, topmost, no developer panel
 ```
 `--printer`/`--pdf-dir` win over `--fake`, so the fake camera can be combined with real printing.
 First start asks for an operator PIN (4-8 digits); the attendant types it on the pad to confirm each payment.
@@ -143,6 +144,14 @@ dotnet run --project tools/SampleStripRenderer -- templates docs/samples
     `TemplatePreferences.ForGuests` (choose screen: enabled, right photo count, default first). Only text that differs
     from the template file is stored. The admin dashboard is a full-window overlay; it opens only from Idle.
 
+31. **Kiosk mode is a window, not a lockdown** (`--kiosk`): borderless, maximised, topmost, developer panel and device
+    lines hidden (`MainViewModel.ShowDeveloperInfo`), touch press-and-hold off. Shell lockdown (Assigned Access) is out
+    of scope and listed under Limitations in the README.
+32. **Admin auto-lock**: the dashboard closes after 2 min without mouse/touch/key input (`AdminViewModel.AutoLockAfter`,
+    `TimeProvider` timer posted back to the UI thread). "Exit app" in the dashboard is the operator's way out of kiosk mode.
+33. **Startup failures** (DI, database, data folder) are logged as Fatal and shown in a message box with the log folder,
+    then the app exits with code 1. After startup, unhandled exceptions still return the session to Idle.
+
 ## Key interfaces (Core)
 `ICameraProvider`, `IPrinterService`, `IPaymentProvider`, `IStripRenderer`, `ITemplateRepository`.
 A DSLR camera provider must be addable without changing Core.
@@ -168,7 +177,7 @@ Deliberately not used: Moq, FluentAssertions, Generic Host, OpenCvSharp WPF exte
 - [x] **M3** Layout engine, JSON templates (4 samples), filters, render 600x1800 PNG, choose + preview screens, tests
 - [x] **M4** Printing service (2x6 in) + print-to-PDF verification, manual PIN payment flow
 - [x] **M5** SQLite storage + admin dashboard (PIN-protected), settings
-- [ ] **M6** Kiosk polish (fullscreen, touch, inactivity), error handling, README, demo GIF instructions
+- [x] **M6** Kiosk polish (fullscreen, touch, inactivity), error handling, README, demo GIF instructions
 
 ## Test status
 M1: 96 tests (state machine transitions + failure paths, controller flows against fakes, Core purity guard).
@@ -185,6 +194,8 @@ M5: 397 tests (+ sales report by day/month/local time, template preferences, SQL
 recorder + strip archive, settings applied from the next session). Kept deliberately light (MVP): one smoke run of
 the app (admin PIN login, dashboard, back to the booth); the admin tabs were not clicked through by automation.
 Not covered by unit tests: the admin view model and XAML, `GdiPrintBackend` beyond that PDF test, `OpenCvVideoSource` itself and the WPF view (checked by hand / UI Automation).
+M6: 397 tests (no new unit tests: kiosk mode, auto-lock and the startup dialog live in the App project, which the test
+project does not reference). One smoke run in `--fake --kiosk`.
 M3 screens were driven with UI Automation in `--fake` mode: pay, 4 shots, choose Sunset + Sepia, preview
 (strip shown at 1:3), Change keeps the choice, Film Night + Vintage, Print, Thank you, back to Idle. A 4-shot booth
 lists 3 templates (the 3-slot "Mint Trio" is hidden). A render takes about 200 ms.
