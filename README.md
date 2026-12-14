@@ -6,7 +6,9 @@ desktop development, peripheral integration (webcam, printer) and clean, testabl
 > **This is a portfolio/learning project.** It has not been deployed or tested in a real-world setting, and it has
 > never driven a physical photo printer. See [Limitations](#limitations).
 
-![The four sample templates](docs/samples/templates.png)
+![A full session in fake mode: payment PIN, countdown, template and filter, strip preview, admin dashboard](docs/demo.gif)
+
+*Recorded with `--fake`: a moving test pattern stands in for the webcam and the printer is simulated.*
 
 ## What it does
 
@@ -177,6 +179,8 @@ the app. Their artwork is drawn in code (`tools/TemplateAssetGenerator`), so it 
 
 Filters touch only the photos, never the frame or the text.
 
+![The four sample templates](docs/samples/templates.png)
+
 ![The four filters on the Classic template](docs/samples/filters.png)
 
 The sample pictures use drawn stand-in "photos". Regenerate them with
@@ -199,7 +203,7 @@ also driven with Windows UI Automation during development.
 
 ## Recording a demo GIF
 
-Use fake devices and a throw-away data folder, so no real faces or real sales end up in the recording:
+To re-record [docs/demo.gif](docs/demo.gif), use fake devices and a throw-away data folder, so no real faces or real sales end up in the recording:
 
 ```powershell
 dotnet run --project src/PhotoBooth.App -- --fake --kiosk --data-dir $env:TEMP\pb-demo
