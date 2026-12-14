@@ -239,3 +239,7 @@ Do not record with the real webcam unless everyone in the frame has agreed to be
 
 All artwork in `templates/` and `docs/samples/` is drawn in code by the tools in `tools/`. There are no
 third-party images, fonts or brand assets.
+
+## License
+
+[MIT](LICENSE). Third-party packages keep their own licences.
